@@ -1,0 +1,13 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --terminal-bg: #0a0a0a;
+  --terminal-green: #00ff88;
+}
+
+body {
+  background: var(--terminal-bg);
+  color: var(--terminal-green);
+}
