@@ -5,9 +5,112 @@
 :root {
   --terminal-bg: #0a0a0a;
   --terminal-green: #00ff88;
+  --terminal-dim: #00aa55;
+  --terminal-red: #ff4444;
+  --terminal-yellow: #ffbb33;
+  --terminal-panel: #111111;
+  --terminal-border: #1a2a1a;
 }
 
 body {
   background: var(--terminal-bg);
   color: var(--terminal-green);
+}
+
+/* ── Scanline overlay ── */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 255, 136, 0.015) 2px,
+    rgba(0, 255, 136, 0.015) 4px
+  );
+  z-index: 9999;
+}
+
+/* ── Subtle vignette ── */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 70%, rgba(0, 0, 0, 0.5) 100%);
+  z-index: 9998;
+}
+
+/* ── Glow text ── */
+.glow-text {
+  text-shadow:
+    0 0 8px rgba(0, 255, 136, 0.7),
+    0 0 20px rgba(0, 255, 136, 0.35),
+    0 0 40px rgba(0, 255, 136, 0.15);
+}
+
+/* ── Panel glow on hover ── */
+.panel-glow {
+  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+}
+.panel-glow:hover {
+  box-shadow: 0 0 0 1px rgba(0, 255, 136, 0.1), 0 4px 24px rgba(0, 255, 136, 0.06);
+  border-color: rgba(0, 255, 136, 0.2);
+}
+
+/* ── Cursor blink ── */
+@keyframes cursor-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+.cursor-blink {
+  animation: cursor-blink 1.1s step-end infinite;
+}
+
+/* ── Fade-in-up for new log entries ── */
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.fade-in-up {
+  animation: fade-in-up 0.2s ease forwards;
+}
+
+/* ── Number flip feel ── */
+@keyframes count-up {
+  from { opacity: 0.4; transform: translateY(-3px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.count-up {
+  animation: count-up 0.15s ease forwards;
+}
+
+/* ── Slim scrollbar ── */
+.scrollbar-thin::-webkit-scrollbar {
+  width: 4px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: var(--terminal-bg);
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--terminal-border);
+  border-radius: 2px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: var(--terminal-dim);
+}
+
+/* ── Flicker animation ── */
+@keyframes flicker {
+  0%, 100% { opacity: 1; }
+  92% { opacity: 1; }
+  93% { opacity: 0.85; }
+  94% { opacity: 1; }
+  96% { opacity: 0.9; }
+  97% { opacity: 1; }
+}
+.terminal-flicker {
+  animation: flicker 8s infinite;
 }
