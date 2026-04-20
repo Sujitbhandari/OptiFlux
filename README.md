@@ -31,30 +31,6 @@
 
 ---
 
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  Next.js Dashboard (web/)                                   │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐  │
-│  │ KpiStrip │ │  Latency │ │Throughput│ │  Flag Control│  │
-│  │          │ │  Chart   │ │  Chart   │ │  + Shortcuts │  │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────────┘  │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │ SystemMetrics · ActivityLog · AlertBanner · Footer   │  │
-│  └──────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-          ↕ REST / WebSocket (future)
-┌──────────────────────────────────┐
-│  C++ Core (core/)                │
-│  OptiFlux.hpp — FlagNode, ShmFlags│
-│  /dev/shm/optiflux  (64 KiB)    │
-│  optiflux_bench — 100M reads     │
-└──────────────────────────────────┘
-```
-
----
-
 ## Quick Start
 
 ### Web Dashboard
@@ -84,38 +60,6 @@ Iterations : 100,000,000
 Total time : 4213 ms
 Latency    : 4.2 ns / op
 Throughput : 237,368,421 ops/sec
-```
-
----
-
-## Project Layout
-
-```
-OptiFlux/
-├── core/
-│   ├── include/OptiFlux.hpp     # Header-only library
-│   ├── src/benchmark.cpp        # 100M read benchmark
-│   └── CMakeLists.txt
-└── web/
-    └── app/
-        ├── components/
-        │   ├── ActivityLog.tsx
-        │   ├── AlertBanner.tsx
-        │   ├── FlagControl.tsx
-        │   ├── Footer.tsx
-        │   ├── Header.tsx
-        │   ├── KpiStrip.tsx
-        │   ├── LatencyChart.tsx
-        │   ├── MetricBadge.tsx
-        │   ├── PanelCard.tsx
-        │   ├── StatusDot.tsx
-        │   ├── SystemMetrics.tsx
-        │   └── ThroughputChart.tsx
-        ├── hooks/
-        │   └── useKeyboardShortcuts.ts
-        ├── globals.css
-        ├── layout.tsx
-        └── page.tsx
 ```
 
 ---
