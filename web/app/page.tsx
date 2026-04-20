@@ -1,148 +1,312 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  Area,
-  AreaChart,
-} from "recharts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Header } from "./components/Header";
+import { Footer } from "./components/Footer";
+import { PanelCard } from "./components/PanelCard";
+import { LatencyChart } from "./components/LatencyChart";
+import { ThroughputChart } from "./components/ThroughputChart";
+import { SystemMetrics } from "./components/SystemMetrics";
+import { FlagControl, type FlagDef } from "./components/FlagControl";
+import { ActivityLog, type LogEntry } from "./components/ActivityLog";
+import { AlertBanner, type Alert } from "./components/AlertBanner";
+import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
-const FLAGS = [
-  { id: "ALGO_STRATEGY_B", label: "ALGO_STRATEGY_B" },
-  { id: "MARKET_MAKER_MODE", label: "MARKET_MAKER_MODE" },
-  { id: "COLD_PATH_ENABLED", label: "COLD_PATH_ENABLED" },
-  { id: "TAPE_AGGREGATION", label: "TAPE_AGGREGATION" },
+const FLAGS: FlagDef[] = [
+  {
+    id: "ALGO_STRATEGY_B",
+    label: "ALGO_STRATEGY_B",
+    description: "Switches execution to alternate algo path B",
+    category: "algo",
+    shortcut: "1",
+  },
+  {
+    id: "MARKET_MAKER_MODE",
+    label: "MARKET_MAKER_MODE",
+    description: "Enable passive market-making quote logic",
+    category: "market",
+    shortcut: "2",
+  },
+  {
+    id: "COLD_PATH_ENABLED",
+    label: "COLD_PATH_ENABLED",
+    description: "Allow fallback to cold execution path",
+    category: "path",
+    shortcut: "3",
+  },
+  {
+    id: "TAPE_AGGREGATION",
+    label: "TAPE_AGGREGATION",
+    description: "Aggregate tape feed into consolidated view",
+    category: "data",
+    shortcut: "4",
+  },
+  {
+    id: "RISK_GUARD",
+    label: "RISK_GUARD",
+    description: "Hard-stop risk checks on every order",
+    category: "algo",
+    shortcut: "5",
+  },
+  {
+    id: "ORDER_THROTTLE",
+    label: "ORDER_THROTTLE",
+    description: "Rate-limit outbound order messages",
+    category: "market",
+    shortcut: "6",
+  },
 ];
 
 function sampleLatency(): number {
-  if (Math.random() < 0.02) return 140 + Math.random() * 20;
-  return 40 + Math.random() * 10;
+  if (Math.random() < 0.025) return 130 + Math.random() * 40;
+  return 40 + Math.random() * 12;
 }
+
+function sampleThroughput(prevOps: number): number {
+  const base = 18_000_000;
+  const delta = (Math.random() - 0.5) * 4_000_000;
+  return Math.max(5_000_000, Math.min(30_000_000, prevOps + delta)) || base;
+}
+
+function nowTs(): string {
+  return new Date().toLocaleTimeString("en-US", {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+let logCounter = 0;
+let alertCounter = 0;
+let tickCounter = 0;
+
+const BOOT_LOGS: LogEntry[] = [
+  { id: logCounter++, ts: nowTs(), level: "INFO", message: "OptiFlux v2.0 initializing…" },
+  { id: logCounter++, ts: nowTs(), level: "INFO", message: "SHM segment /optiflux opened (64 KiB)" },
+  { id: logCounter++, ts: nowTs(), level: "INFO", message: "Flag table mapped at 0x7f8a00000000 (cache-aligned)" },
+  { id: logCounter++, ts: nowTs(), level: "INFO", message: "Benchmark ready: 100M iterations @ relaxed atomics" },
+  { id: logCounter++, ts: nowTs(), level: "DEBUG", message: "AVX-512 VNNI detected, enabling fast path" },
+];
 
 export default function Home() {
   const [latencyHistory, setLatencyHistory] = useState<{ t: number; ns: number }[]>([]);
+  const [throughputHistory, setThroughputHistory] = useState<{ t: number; ops: number }[]>([]);
   const [flagState, setFlagState] = useState<Record<string, boolean>>(
     FLAGS.reduce((acc, f) => ({ ...acc, [f.id]: false }), {})
   );
+  const [toggleCounts, setToggleCounts] = useState<Record<string, number>>(
+    FLAGS.reduce((acc, f) => ({ ...acc, [f.id]: 0 }), {})
+  );
+  const [lastChanged, setLastChanged] = useState<Record<string, string>>({});
+  const [logEntries, setLogEntries] = useState<LogEntry[]>(BOOT_LOGS);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [connectionStatus, setConnectionStatus] = useState<"online" | "offline" | "warning">("online");
+  const [spikeCount, setSpikeCount] = useState(0);
+  const [showShortcutHint, setShowShortcutHint] = useState(false);
 
-  const toggleFlag = useCallback((id: string) => {
-    setFlagState((prev) => ({ ...prev, [id]: !prev[id] }));
+  const throughputRef = useRef(18_000_000);
+
+  const addLog = useCallback((level: LogEntry["level"], message: string) => {
+    setLogEntries((prev) => [
+      ...prev,
+      { id: logCounter++, ts: nowTs(), level, message },
+    ]);
   }, []);
+
+  const addAlert = useCallback((level: Alert["level"], message: string, ttl = 5000) => {
+    setAlerts((prev) => [...prev, { id: alertCounter++, level, message, ttl }]);
+  }, []);
+
+  const dismissAlert = useCallback((id: number) => {
+    setAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const toggleFlag = useCallback(
+    (id: string) => {
+      setFlagState((prev) => {
+        const next = { ...prev, [id]: !prev[id] };
+        const nowEnabled = next[id];
+        const ts = nowTs();
+        setToggleCounts((c) => ({ ...c, [id]: (c[id] ?? 0) + 1 }));
+        setLastChanged((lc) => ({ ...lc, [id]: ts }));
+        addLog("INFO", `Flag ${id} → ${nowEnabled ? "ENABLED" : "DISABLED"}`);
+        addAlert("info", `${id} ${nowEnabled ? "enabled" : "disabled"}`, 3000);
+        return next;
+      });
+    },
+    [addLog, addAlert]
+  );
 
   useEffect(() => {
     let t = 0;
-    const data: { t: number; ns: number }[] = [];
+    const latData: { t: number; ns: number }[] = [];
+    const tpData: { t: number; ops: number }[] = [];
     for (let i = 0; i < 60; i++) {
-      data.push({ t: t++, ns: sampleLatency() });
+      latData.push({ t: t, ns: sampleLatency() });
+      tpData.push({ t: t, ops: sampleThroughput(throughputRef.current) });
+      throughputRef.current = tpData[tpData.length - 1].ops;
+      t++;
     }
-    setLatencyHistory(data);
+    setLatencyHistory(latData);
+    setThroughputHistory(tpData);
 
     const id = setInterval(() => {
-      setLatencyHistory((prev) => {
-        const next = [...prev.slice(1), { t: t++, ns: sampleLatency() }];
-        return next;
-      });
+      const ns = sampleLatency();
+      const ops = sampleThroughput(throughputRef.current);
+      throughputRef.current = ops;
+      tickCounter++;
+
+      setLatencyHistory((prev) => [...prev.slice(1), { t: t, ns }]);
+      setThroughputHistory((prev) => [...prev.slice(1), { t: t, ops }]);
+
+      if (ns > 100) {
+        setSpikeCount((c) => c + 1);
+        if (ns > 140) {
+          addLog("WARN", `Latency spike: ${ns.toFixed(1)} ns (threshold 140 ns)`);
+          addAlert("warn", `High latency detected: ${ns.toFixed(1)} ns`, 4000);
+        }
+      }
+
+      if (tickCounter % 30 === 0) {
+        const roll = Math.random();
+        if (roll < 0.05) {
+          setConnectionStatus("warning");
+          addLog("WARN", "SHM heartbeat delayed — network jitter");
+          addAlert("warn", "SHM connection degraded", 3000);
+          setTimeout(() => setConnectionStatus("online"), 3000);
+        } else {
+          setConnectionStatus("online");
+        }
+      }
+
+      if (tickCounter % 20 === 0) {
+        addLog("DEBUG", `tick=${tickCounter} | lat=${ns.toFixed(1)}ns | ops=${(ops / 1e6).toFixed(2)}M/s`);
+      }
+
+      t++;
     }, 500);
     return () => clearInterval(id);
-  }, []);
+  }, [addLog, addAlert]);
 
-  const chartData = useMemo(() => latencyHistory, [latencyHistory]);
+  const flagsEnabled = useMemo(
+    () => Object.values(flagState).filter(Boolean).length,
+    [flagState]
+  );
+
+  useKeyboardShortcuts(
+    FLAGS.map((f, i) => ({
+      key: String(i + 1),
+      handler: () => toggleFlag(f.id),
+      description: `Toggle ${f.label}`,
+    }))
+  );
+
+  useKeyboardShortcuts([
+    {
+      key: "?",
+      handler: () => setShowShortcutHint((v) => !v),
+      description: "Show shortcut help",
+    },
+  ]);
 
   return (
-    <main className="min-h-screen p-6 flex flex-col">
-      <header className="border-b border-terminal-border pb-4 mb-6">
-        <h1 className="text-xl tracking-wider text-terminal-green">OPTIFLUX</h1>
-        <p className="text-terminal-dim text-sm mt-1">Zero-copy feature flags · live latency</p>
-      </header>
+    <main className="min-h-screen px-4 sm:px-6 py-6 flex flex-col terminal-flicker">
+      <Header connectionStatus={connectionStatus} />
 
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
-        <div className="lg:col-span-2 bg-terminal-panel border border-terminal-border rounded p-4">
-          <h2 className="text-terminal-dim text-sm uppercase tracking-wider mb-4">
-            System Latency (ns)
-          </h2>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="latencyFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#00ff88" stopOpacity={0.3} />
-                    <stop offset="100%" stopColor="#00ff88" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="2 2" stroke="#1a2a1a" />
-                <XAxis
-                  dataKey="t"
-                  stroke="#00aa55"
-                  tick={{ fill: "#00aa55", fontSize: 10 }}
-                  hide
-                />
-                <YAxis
-                  stroke="#00aa55"
-                  tick={{ fill: "#00aa55", fontSize: 10 }}
-                  domain={[30, 180]}
-                  unit=" ns"
-                />
-                <Tooltip
-                  contentStyle={{
-                    background: "#111",
-                    border: "1px solid #1a2a1a",
-                    borderRadius: 4,
-                    color: "#00ff88",
-                  }}
-                  formatter={(value: number) => [value.toFixed(1) + " ns", "latency"]}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="ns"
-                  stroke="#00ff88"
-                  strokeWidth={1.5}
-                  fill="url(#latencyFill)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+      <AlertBanner alerts={alerts} onDismiss={dismissAlert} />
+
+      {showShortcutHint && (
+        <div className="mb-4 border border-terminal-border rounded bg-terminal-panel p-3 text-[11px] text-terminal-dim">
+          <div className="flex justify-between items-center mb-2">
+            <span className="text-terminal-green text-xs uppercase tracking-wider">Keyboard Shortcuts</span>
+            <button
+              type="button"
+              onClick={() => setShowShortcutHint(false)}
+              className="text-terminal-dim hover:text-terminal-green transition-colors"
+            >
+              ×
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            {FLAGS.map((f) => (
+              <div key={f.id} className="flex items-center gap-2">
+                <kbd className="border border-terminal-border rounded px-1.5 py-0.5 text-terminal-green">
+                  {f.shortcut}
+                </kbd>
+                <span className="truncate">{f.label}</span>
+              </div>
+            ))}
+            <div className="flex items-center gap-2">
+              <kbd className="border border-terminal-border rounded px-1.5 py-0.5 text-terminal-green">?</kbd>
+              <span>Toggle this panel</span>
+            </div>
           </div>
         </div>
+      )}
 
-        <div className="bg-terminal-panel border border-terminal-border rounded p-4">
-          <h2 className="text-terminal-dim text-sm uppercase tracking-wider mb-4">
-            Flag Control
-          </h2>
-          <ul className="space-y-3">
-            {FLAGS.map((f) => (
-              <li
-                key={f.id}
-                className="flex items-center justify-between py-2 border-b border-terminal-border last:border-0"
-              >
-                <span className="text-terminal-green text-sm truncate mr-2">{f.label}</span>
-                <button
-                  type="button"
-                  onClick={() => toggleFlag(f.id)}
-                  className={`shrink-0 w-11 h-6 rounded-full transition-colors ${
-                    flagState[f.id]
-                      ? "bg-terminal-green"
-                      : "bg-terminal-border"
-                  }`}
-                  aria-label={`Toggle ${f.label}`}
-                >
-                  <span
-                    className={`block w-5 h-5 rounded-full bg-terminal-bg mt-0.5 transition-transform ${
-                      flagState[f.id] ? "translate-x-5" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {/* Row 1: Latency + Flags */}
+      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+        <PanelCard
+          title="System Latency"
+          className="lg:col-span-2"
+          badge="LIVE"
+          badgeVariant="green"
+        >
+          <LatencyChart data={latencyHistory} />
+        </PanelCard>
+
+        <PanelCard
+          title="Flag Control"
+          badge={`${flagsEnabled}/${FLAGS.length}`}
+          badgeVariant={flagsEnabled > 0 ? "green" : "dim"}
+          action={
+            <button
+              type="button"
+              onClick={() => setShowShortcutHint((v) => !v)}
+              className="text-[9px] text-terminal-dim border border-terminal-border rounded px-1.5 py-0.5 hover:text-terminal-green hover:border-terminal-green transition-colors"
+              title="Show keyboard shortcuts"
+            >
+              ?
+            </button>
+          }
+        >
+          <FlagControl
+            flags={FLAGS}
+            state={flagState}
+            onToggle={toggleFlag}
+            toggleCounts={toggleCounts}
+            lastChanged={lastChanged}
+          />
+        </PanelCard>
       </section>
 
-      <footer className="mt-8 pt-4 border-t border-terminal-border text-terminal-dim text-xs">
-        System Status — Kernel: Linux 6.8 | Shm: /dev/shm/optiflux | CPU: AVX-512 Enabled
-      </footer>
+      {/* Row 2: Throughput + System Metrics + Activity Log */}
+      <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 flex-1">
+        <PanelCard title="Throughput" badge="OPS/S" badgeVariant="dim">
+          <ThroughputChart data={throughputHistory} />
+        </PanelCard>
+
+        <PanelCard title="System Resources" badge="SIM" badgeVariant="dim">
+          <SystemMetrics />
+        </PanelCard>
+
+        <PanelCard
+          title="Activity Log"
+          badge={`${logEntries.length}`}
+          badgeVariant="dim"
+          className="md:col-span-2 xl:col-span-1"
+        >
+          <ActivityLog entries={logEntries} />
+        </PanelCard>
+      </section>
+
+      <Footer
+        spikeCount={spikeCount}
+        flagsEnabled={flagsEnabled}
+        totalFlags={FLAGS.length}
+        connectionStatus={connectionStatus}
+      />
     </main>
   );
 }
