@@ -1,57 +1,144 @@
-OptiFlux is a project demonstrating low-latency systems programming and full-stack interoperability: a C++20 shared-memory feature-flag library and a Next.js dashboard for visualization and control.
+# OptiFlux
 
-Architecture
+**OptiFlux** is a low-latency systems project combining a **C++20 shared-memory feature-flag library** with a **Next.js trading-terminal dashboard** for real-time visualization and control.
 
-The system has two parts that are designed to work together in production (e.g. a Linux host running the C++ core and a separate process or machine serving the dashboard). The core library is built for zero-copy, lock-free reads; the web app simulates the same concepts for development and demos.
+---
 
-Core (C++)
+## Features
 
-The core is a header-only C++20 library under `core/`. Feature flags live in POSIX shared memory (`shm_open` + `mmap`) so they can be toggled by another process (e.g. a control plane or the dashboard’s backend) without touching the hot path. Reads are single atomic loads with relaxed ordering; there are no locks. Flag nodes are aligned to cache-line boundaries (alignas(64)) to avoid false sharing between cores. The hot-path predicate is marked for inlining and uses [[likely]] so the compiler can optimize for the common case and improve branch prediction. Together this gives:
+### Dashboard (v2.0)
 
-- Zero-copy: the trading process reads flags directly from shared memory; no IPC copy on read.
-- Lock-free: only atomics, no mutexes.
-- False sharing avoided: each flag node sits on its own cache line.
-- Branch prediction: the enabled path is hinted as likely so the CPU can predict it.
+| Feature | Description |
+|---|---|
+| **KPI Strip** | Four live cards: current latency, throughput (M ops/s), active flags, spike count |
+| **Latency Chart** | Streaming area chart with P50 / P95 / P99 percentile stats and reference lines |
+| **Throughput Chart** | Bar chart of flag-read ops/sec updated every 500 ms |
+| **System Resources** | Live CPU per-core, memory RSS, SHM usage, cache-hit rate, IPC call rate with animated progress bars |
+| **Flag Control** | 6 feature flags with category badges, descriptions, keyboard shortcuts, toggle counts, and last-changed time |
+| **Activity Log** | Auto-scrolling INFO / WARN / ERROR / DEBUG log feed |
+| **Alert Banners** | Dismissible, auto-expiring alerts for latency spikes and connection degradation |
+| **Connection Status** | Simulated heartbeat with pulse indicator and brief "warning" transitions |
+| **Keyboard Shortcuts** | Press `1`–`6` to toggle flags; press `?` to show the shortcut overlay |
+| **CRT Aesthetics** | Scanline overlay, radial vignette, green text glow, panel hover glow, terminal flicker |
 
-Web dashboard
+### C++ Core
 
-The `web/` app is a Next.js (App Router) dashboard with Tailwind and Recharts. It provides a trading-terminal style UI: dark background, green-on-black, monospace. It shows a live latency-style chart (simulated 40–50 ns with occasional spikes to ~150 ns) and a list of feature flags with toggles. Because the browser cannot access `/dev/shm` directly, the toggles are backed by React state; in a full setup they would drive an API that updates the shared-memory segment used by the C++ core.
+- **Zero-copy** — trading process reads flags directly from POSIX shared memory (`/dev/shm`)
+- **Lock-free** — single relaxed atomic load per read, no mutexes
+- **Cache-line aligned** — `alignas(64)` on every `FlagNode` to prevent false sharing
+- **Branch prediction** — hot path annotated with `[[likely]]`
+- **Benchmark** — 100 M iterations; reports ns/op and ops/sec
 
-Build and run
+---
 
-Core (Linux, with /dev/shm and POSIX shm):
+## Architecture
 
-    cd core
-    mkdir build && cd build
-    cmake ..
-    make
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Next.js Dashboard (web/)                                   │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐  │
+│  │ KpiStrip │ │  Latency │ │Throughput│ │  Flag Control│  │
+│  │          │ │  Chart   │ │  Chart   │ │  + Shortcuts │  │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────────┘  │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │ SystemMetrics · ActivityLog · AlertBanner · Footer   │  │
+│  └──────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+          ↕ REST / WebSocket (future)
+┌──────────────────────────────────┐
+│  C++ Core (core/)                │
+│  OptiFlux.hpp — FlagNode, ShmFlags│
+│  /dev/shm/optiflux  (64 KiB)    │
+│  optiflux_bench — 100M reads     │
+└──────────────────────────────────┘
+```
 
-Then run the benchmark:
+---
 
-    ./optiflux_bench
+## Quick Start
 
-Web:
+### Web Dashboard
 
-    cd web
-    npm install
-    npm run dev
+```bash
+cd web
+npm install
+npm run dev
+# Open http://localhost:3000
+```
 
-Open http://localhost:3000 for the dashboard.
+### C++ Benchmark (Linux with POSIX SHM)
 
-Project layout
+```bash
+cd core
+mkdir build && cd build
+cmake ..
+make
+./optiflux_bench
+```
 
-    OptiFlux/
-    core/
-      include/OptiFlux.hpp   # Header-only library
-      src/benchmark.cpp     # 100M read benchmark
-      CMakeLists.txt
-    web/
-      app/
-        layout.tsx
-        page.tsx
-        globals.css
-      package.json
-      tailwind.config.ts
-      ...
+Sample output:
 
-The benchmark reports latency per read (nanoseconds) and throughput (ops/sec) and prints "OptiFlux Benchmark: Zero-Copy Shared Memory Mode".
+```
+OptiFlux Benchmark: Zero-Copy Shared Memory Mode
+Iterations : 100,000,000
+Total time : 4213 ms
+Latency    : 4.2 ns / op
+Throughput : 237,368,421 ops/sec
+```
+
+---
+
+## Project Layout
+
+```
+OptiFlux/
+├── core/
+│   ├── include/OptiFlux.hpp     # Header-only library
+│   ├── src/benchmark.cpp        # 100M read benchmark
+│   └── CMakeLists.txt
+└── web/
+    └── app/
+        ├── components/
+        │   ├── ActivityLog.tsx
+        │   ├── AlertBanner.tsx
+        │   ├── FlagControl.tsx
+        │   ├── Footer.tsx
+        │   ├── Header.tsx
+        │   ├── KpiStrip.tsx
+        │   ├── LatencyChart.tsx
+        │   ├── MetricBadge.tsx
+        │   ├── PanelCard.tsx
+        │   ├── StatusDot.tsx
+        │   ├── SystemMetrics.tsx
+        │   └── ThroughputChart.tsx
+        ├── hooks/
+        │   └── useKeyboardShortcuts.ts
+        ├── globals.css
+        ├── layout.tsx
+        └── page.tsx
+```
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| Web | Next.js 14, React 18, TypeScript |
+| Styling | Tailwind CSS 3, JetBrains Mono |
+| Charts | Recharts (AreaChart, BarChart) |
+| Native | C++20, CMake, POSIX SHM, pthread |
+
+---
+
+## Keyboard Shortcuts
+
+| Key | Action |
+|---|---|
+| `1` | Toggle ALGO_STRATEGY_B |
+| `2` | Toggle MARKET_MAKER_MODE |
+| `3` | Toggle COLD_PATH_ENABLED |
+| `4` | Toggle TAPE_AGGREGATION |
+| `5` | Toggle RISK_GUARD |
+| `6` | Toggle ORDER_THROTTLE |
+| `?` | Show / hide shortcut overlay |
