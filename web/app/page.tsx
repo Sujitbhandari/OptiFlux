@@ -10,6 +10,7 @@ import { SystemMetrics } from "./components/SystemMetrics";
 import { FlagControl, type FlagDef } from "./components/FlagControl";
 import { ActivityLog, type LogEntry } from "./components/ActivityLog";
 import { AlertBanner, type Alert } from "./components/AlertBanner";
+import { KpiStrip } from "./components/KpiStrip";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
 const FLAGS: FlagDef[] = [
@@ -194,6 +195,40 @@ export default function Home() {
     [flagState]
   );
 
+  const latestLatency = latencyHistory[latencyHistory.length - 1]?.ns ?? 0;
+  const latestOps = throughputHistory[throughputHistory.length - 1]?.ops ?? 0;
+  const avgLatency = useMemo(() => {
+    if (!latencyHistory.length) return 0;
+    return latencyHistory.reduce((s, d) => s + d.ns, 0) / latencyHistory.length;
+  }, [latencyHistory]);
+
+  const kpiItems = useMemo(() => [
+    {
+      label: "Latency Now",
+      value: `${latestLatency.toFixed(1)} ns`,
+      sub: `avg ${avgLatency.toFixed(1)} ns`,
+      variant: (latestLatency > 120 ? "red" : latestLatency > 80 ? "yellow" : "green") as "green" | "yellow" | "red",
+    },
+    {
+      label: "Throughput",
+      value: `${(latestOps / 1_000_000).toFixed(1)}M`,
+      sub: "ops / sec",
+      variant: "green" as const,
+    },
+    {
+      label: "Active Flags",
+      value: `${flagsEnabled} / ${FLAGS.length}`,
+      sub: flagsEnabled === 0 ? "none active" : `${FLAGS.filter((f) => flagState[f.id]).map((f) => f.shortcut).join(", ")} active`,
+      variant: (flagsEnabled > 0 ? "green" : "dim") as "green" | "dim",
+    },
+    {
+      label: "Spikes",
+      value: String(spikeCount),
+      sub: "total detected",
+      variant: (spikeCount > 10 ? "red" : spikeCount > 3 ? "yellow" : "dim") as "red" | "yellow" | "dim",
+    },
+  ], [latestLatency, avgLatency, latestOps, flagsEnabled, flagState, spikeCount]);
+
   useKeyboardShortcuts(
     FLAGS.map((f, i) => ({
       key: String(i + 1),
@@ -244,6 +279,8 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      <KpiStrip items={kpiItems} />
 
       {/* Row 1: Latency + Flags */}
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
